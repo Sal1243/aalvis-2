@@ -1,0 +1,54 @@
+Build/update the complete Aalvis website using the company content below. Preserve the content and its meaning; do not rewrite or omit any section.
+
+WEBSITE CONTENT
+
+Website Content
+Navigation Bar
+
+Services | What We Do | About Us | Contact Us
+
+
+Hero Section
+Tag Line: Luxury Jewellery. Crafted for Your Business.
+[Get in touch button]
+Content: Your partner in luxury gold, diamond and colour stone jewellery. Aalvis connects jewellery businesses across the US with the manufacturing expertise of Aakash Jewels, bringing together exceptional craftsmanship, custom design and dedicated business support.
+[This would be used on the hero page content, video or the image we do choose]
+Who we are
+Aalvis serves as the exclusive US sales, consultation, and account management office for Aakash Jewels. We bridge the gap between American jewellery businesses and our global manufacturing headquarters—giving you direct factory access with local, US-based support
+Our focus is simple: to make the journey of creating and sourcing fine jewellery seamless, dependable and rewarding for every business we work with.
+What we do
+From gold and silver diamond jewellery to colour stone creations and specialised finishes, we support a wide range of luxury jewellery requirements.
+Explore existing designs 
+
+or 
+
+Develop your own collection or bring a completely new concept to life with our custom design and manufacturing capabilities.
+A Partnership Built Around Your Business
+20 Years of Expertise
+Local communication, order coordination, and dedicated relationship management through Aalvis, backed directly by Aakash Jewels’ 2 decades of Manufacturing Heritage
+Design to Manufacturing
+In-house drawings, Corel designs, CAD development, renderings and manufacturing.
+A Dedicated US Partner
+Direct communication, order negotiation and ongoing client relationships through Aalvis.
+How we work [Flow chart way for the client flow, how their process with aakash/aalvis go]
+01. Understanding Your Requirements
+We begin by understanding your business, design preferences, target market and specific requirements to help identify the right jewellery solutions for you.
+02. Bringing Your Ideas to Life
+Whether you are selecting from existing designs or developing your own collection, we work closely with you through design development, drawings, CADs and renderings.
+03. Reviewing and Refining
+We help you review designs and samples, gather feedback and make the necessary refinements before moving forward with production.
+04. Managing Your Order
+From order discussions and production coordination to quality checks and shipping, we stay connected with you throughout the process, keeping your requirements and expectations at the center of every step.
+Let's Create Something Exceptional
+Whether you're sourcing jewellery for your business or developing your own collection, Aalvis is ready to help bring your vision to life.
+
+WEBSITE IMPLEMENTATION REQUIREMENTS
+- Use the content above in the appropriate website sections: Navigation Bar, Hero Section, Who We Are, What We Do, A Partnership Built Around Your Business, How We Work, and the final call-to-action.
+- Make the website polished, premium, luxury-focused, modern, responsive, and suitable for a US jewellery business audience.
+- Ensure the navigation links and Get in touch button work correctly and lead to the relevant sections/contact area.
+- Add global visual effects across the entire website—not just one section. The global effects are currently not appearing, so fix and implement them site-wide. Ensure effects are visible and consistent on all pages/sections, including transitions, hover interactions, subtle motion/scroll effects, and background or decorative effects where appropriate.
+- Check for CSS/JavaScript conflicts, missing imports, disabled animations, reduced-motion handling, z-index/overflow issues, or effects applied only to individual components. Make sure the global effects actually render in the browser.
+- Keep effects elegant and performance-friendly; avoid distracting or excessive animation. Respect accessibility and prefers-reduced-motion settings.
+- Complete and test the entire website project, not just a snippet or single component.
+- Include all required source files, assets, styles, scripts, and configuration files in the final deliverable.
+- Package the entire updated project into one ZIP file and provide it for download. Do not provide only partial files or code snippets.

@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AALVIS — global network</title>
+<link rel="stylesheet" href="/fonts/fonts.css">
+<style>
+  html, body { margin: 0; padding: 0; background: #000; overflow: hidden; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script>
+/*
+ * Deterministic 3D globe renderer used to film the global-network hero.
+ * Orthographic sphere, dot-matrix continents sampled from Natural Earth 1:110m,
+ * gold great-circle routes with progressive draw, labels and the fixed headline.
+ * window.renderAt(seconds) draws one frame — no timers, no randomness.
+ */
+(() => {
+  const W = 1920, H = 1080;
+  const cvs = document.getElementById('c');
+  const ctx = cvs.getContext('2d', {alpha: false});
+  const DURATION = 17.3;
+
+  const GOLD = '204,166,112';
+  const GOLD_BRIGHT = '242,210,152';
+  const INK = '243,236,226';
+
+  let dots = null;        // Float32Array [x,y,z] unit vectors
+  let outlines = null;    // [{pts: Float32Array [x,y,z,...]}]
+  let specks = null;      // decorative motes
+  const labels = [
+    {name: 'India', lat: 20.6, lon: 78.9, dx: 12, dy: -16},
+    {name: 'UAE', lat: 24.4, lon: 54.3, dx: 14, dy: -12},
+    {name: 'Qatar', lat: 25.3, lon: 51.2, dx: -46, dy: 10},
+    {name: 'Singapore', lat: 1.35, lon: 103.8, dx: 14, dy: 14},
+    {name: 'Malaysia', lat: 4.2, lon: 101.9, dx: -12, dy: -18}
+  ];
+  const cities = {
+    chennai: {lat: 13.08, lon: 80.27},
+    mumbai: {lat: 19.08, lon: 72.88},
+    dubai: {lat: 25.20, lon: 55.27},
+    doha: {lat: 25.29, lon: 51.53},
+    singapore: {lat: 1.35, lon: 103.82},
+    kualaLumpur: {lat: 3.14, lon: 101.69},
+    london: {lat: 51.51, lon: -0.13},
+    perth: {lat: -31.95, lon: 115.86}
+  };
+
+  // routes: [from, to, start, drawTime, lift]
+  const ROUTES = [
+    ['chennai', 'dubai', 0.5, 2.4],
+    ['chennai', 'doha', 1.8, 2.2],
+    ['chennai', 'kualaLumpur', 2.8, 2.2],
+    ['chennai', 'singapore', 3.6, 2.2],
+    ['dubai', 'doha', 4.9, 1.5],
+    ['kualaLumpur', 'singapore', 5.7, 1.2],
+    ['mumbai', 'dubai', 7.2, 2.8],
+    ['chennai', 'mumbai', 9.2, 2.4],
+    ['doha', 'kualaLumpur', 11.4, 3.0],
+    ['mumbai', 'singapore', 13.6, 3.0]
+  ];
+
+  const rad = (d) => (d * Math.PI) / 180;
+  const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+  const smooth = (v) => { const x = clamp01(v); return x * x * (3 - 2 * x); };
+  const vec = (lat, lon) => {
+    const p = rad(lat), l = rad(lon);
+    return [Math.cos(p) * Math.cos(l), Math.sin(p), Math.cos(p) * Math.sin(l)];
+  };
+
+  async function init() {
+    const geo = await (await fetch('/geo/countries.geo.json')).json();
+
+    // ---- land mask: equirectangular raster of the Natural Earth polygons ----
+    const MW = 2048, MH = 1024;
+    const mask = document.createElement('canvas');
+    mask.width = MW; mask.height = MH;
+    const mctx = mask.getContext('2d', {willReadFrequently: true});
+    mctx.fillStyle = '#fff';
+    const project = (lon, lat) => [((lon + 180) / 360) * MW, ((90 - lat) / 180) * MH];
+    const fillRing = (ring) => {
+      mctx.beginPath();
+      ring.forEach((pair, i) => {
+        const [x, y] = project(pair[0], pair[1]);
+        if (i === 0) mctx.moveTo(x, y); else mctx.lineTo(x, y);
+      });
+      mctx.closePath();
+      mctx.fill();
+    };
+    const outlineRings = [];
+    for (const feature of geo.features) {
+      const g = feature && feature.geometry;
+      if (!g) continue;
+      const polys = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
+      for (const poly of polys) {
+        for (let r = 0; r < poly.length; r++) {
+          const ring = poly[r];
+          fillRing(ring);
+          if (ring.length > 2) outlineRings.push(ring);
+        }
+      }
+    }
+    const data = mctx.getImageData(0, 0, MW, MH).data;
+    const isLand = (lat, lon) => {
+      const x = Math.floor(((lon + 180) / 360) * MW);
+      const y = Math.floor(((90 - lat) / 180) * MH);
+      if (x < 0 || y < 0 || x >= MW || y >= MH) return false;
+      return data[(y * MW + x) * 4 + 3] > 120;
+    };
+
+    // ---- dot matrix: even lat/lon grid (half-step row offset) over land only ----
+    const STEP = 1.35;                       // degrees of latitude between rows
+    const acc = [];
+    let row = 0;
+    for (let lat = -88; lat <= 88; lat += STEP, row++) {
+      const n = Math.max(6, Math.round((360 * Math.cos(rad(lat))) / STEP));
+      const off = (row % 2) * (180 / n);
+      for (let j = 0; j < n; j++) {
+        const lon = -180 + off + (360 / n) * j;
+        // deterministic sub-cell jitter breaks the moire of a perfect grid
+        const h = Math.sin(lat * 12.9898 + lon * 78.233) * 43758.5453;
+        const jx = (h - Math.floor(h) - 0.5) * STEP * 0.32;
+        const jy = (Math.sin(lon * 39.346 + lat * 11.135) * 24634.6345);
+        const jiy = (jy - Math.floor(jy) - 0.5) * STEP * 0.32;
+        if (!isLand(lat + jiy, lon + jx)) continue;
+        const v = vec(lat + jiy, lon + jx);
+        acc.push(v[0], v[1], v[2]);
+      }
+    }
+    dots = new Float32Array(acc);
+
+    // ---- country outlines as unit vectors ----
+    outlines = outlineRings.map((ring) => {
+      const arr = new Float32Array(ring.length * 3);
+      for (let i = 0; i < ring.length; i++) {
+        const v = vec(ring[i][1], ring[i][0]);
+        arr[i * 3] = v[0]; arr[i * 3 + 1] = v[1]; arr[i * 3 + 2] = v[2];
+      }
+      return arr;
+    });
+
+    // ---- ambient gold motes ----
+    specks = [];
+    let seed = 7;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    for (let i = 0; i < 90; i++) {
+      specks.push({x: rnd() * W, y: rnd() * H, r: 0.6 + rnd() * 1.3, a: 0.05 + rnd() * 0.12, s: 0.15 + rnd() * 0.5});
+    }
+  }
+
+  // ---- camera keyframes, interpolated with a monotone cubic so velocity never jumps ----
+  const KEYS = [
+    {t: 0.0, lon: 46, lat: 21, r: 0.90},
+    {t: 2.0, lon: 58, lat: 19, r: 0.92},
+    {t: 5.0, lon: 70, lat: 16, r: 0.98},
+    {t: 7.0, lon: 77, lat: 13, r: 1.06},
+    {t: 9.0, lon: 83, lat: 11, r: 1.10},
+    {t: 11.0, lon: 88, lat: 15, r: 1.04},
+    {t: 14.0, lon: 92, lat: 19, r: 0.96},
+    {t: 17.3, lon: 96, lat: 21, r: 0.90}
+  ];
+
+  function spline(points) {
+    const n = points.length;
+    const h = [], d = [];
+    for (let i = 0; i < n - 1; i++) {
+      h[i] = points[i + 1].t - points[i].t;
+      d[i] = (points[i + 1].v - points[i].v) / h[i];
+    }
+    const m = new Array(n);
+    m[0] = d[0]; m[n - 1] = d[n - 2];
+    for (let i = 1; i < n - 1; i++) {
+      if (d[i - 1] * d[i] <= 0) m[i] = 0;
+      else {
+        const w1 = 2 * h[i] + h[i - 1], w2 = h[i] + 2 * h[i - 1];
+        m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i]);
+      }
+    }
+    return (t) => {
+      if (t <= points[0].t) return points[0].v;
+      if (t >= points[n - 1].t) return points[n - 1].v;
+      let i = 0;
+      while (i < n - 2 && t > points[i + 1].t) i++;
+      const u = (t - points[i].t) / h[i], u2 = u * u, u3 = u2 * u;
+      const h00 = 2 * u3 - 3 * u2 + 1, h10 = u3 - 2 * u2 + u;
+      const h01 = -2 * u3 + 3 * u2, h11 = u3 - u2;
+      return h00 * points[i].v + h10 * h[i] * m[i] + h01 * points[i + 1].v + h11 * h[i] * m[i + 1];
+    };
+  }
+
+  let lonSpline = null, latSpline = null, rSpline = null;
+  function buildSplines() {
+    lonSpline = spline(KEYS.map((k) => ({t: k.t, v: k.lon})));
+    latSpline = spline(KEYS.map((k) => ({t: k.t, v: k.lat})));
+    rSpline = spline(KEYS.map((k) => ({t: k.t, v: k.r})));
+  }
+
+  function cameraAt(t) {
+    return {lon: lonSpline(t), lat: latSpline(t), r: rSpline(t)};
+  }
+
+  function matrix(lon0, lat0) {
+    const l = rad(lon0), p = rad(lat0);
+    const sl = Math.sin(l), cl = Math.cos(l), sp = Math.sin(p), cp = Math.cos(p);
+    return {
+      // X (right), Y (up), Z (toward viewer)
+      xx: -sl, xy: 0, xz: cl,
+      yx: -sp * cl, yy: cp, yz: -sp * sl,
+      zx: cp * cl, zy: sp, zz: cp * sl
+    };
+  }
+
+  function drawFrame(t) {
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, W, H);
+
+    const cam = cameraAt(t);
+    const R = 405 * cam.r;
+    const cx = 960 + Math.sin(t * 0.37) * 10;
+    const cy = 608 + Math.sin(t * 0.29) * 8;
+    const m = matrix(cam.lon, cam.lat);
+    const proj = (x, y, z, k = 1) => {
+      const X = (x * m.xx + y * m.xy + z * m.xz) * k;
+      const Y = (x * m.yx + y * m.yy + z * m.yz) * k;
+      const Z = (x * m.zx + y * m.zy + z * m.zz) * k;
+      return {sx: cx + R * X, sy: cy - R * Y, z: Z};
+    };
+
+    // ---- ambient motes ----
+    for (const s of specks) {
+      const x = (s.x + t * s.s * 9) % W;
+      const y = (s.y - t * s.s * 3 + H) % H;
+      ctx.fillStyle = `rgba(${GOLD},${s.a})`;
+      ctx.beginPath();
+      ctx.arc(x, y, s.r, 0, 6.2832);
+      ctx.fill();
+    }
+
+    // ---- soft key light behind the sphere ----
+    const halo = ctx.createRadialGradient(cx - R * 0.34, cy - R * 0.38, R * 0.1, cx, cy, R * 1.2);
+    halo.addColorStop(0, 'rgba(34,36,40,0.34)');
+    halo.addColorStop(0.5, 'rgba(16,17,20,0.26)');
+    halo.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R * 1.16, 0, 6.2832);
+    ctx.fill();
+
+    // ---- sphere body ----
+    const body = ctx.createRadialGradient(cx - R * 0.38, cy - R * 0.42, R * 0.05, cx, cy, R);
+    body.addColorStop(0, '#1b1d21');
+    body.addColorStop(0.45, '#121417');
+    body.addColorStop(0.8, '#0a0b0d');
+    body.addColorStop(1, '#070708');
+    ctx.fillStyle = body;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, 6.2832);
+    ctx.fill();
+
+    // ---- limb light ----
+    const rim = ctx.createRadialGradient(cx, cy, R * 0.965, cx, cy, R * 1.015);
+    rim.addColorStop(0, 'rgba(150,140,120,0)');
+    rim.addColorStop(0.72, 'rgba(168,156,132,0.10)');
+    rim.addColorStop(1, 'rgba(150,140,120,0)');
+    ctx.fillStyle = rim;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R * 1.02, 0, 6.2832);
+    ctx.fill();
+
+    // ---- dotted continents ----
+    const L = {x: -0.42, y: 0.48, z: 0.77};
+    const buckets = [[], [], [], [], [], [], [], []];
+    const dotSize = Math.max(1.05, R / 430 * 1.15);
+    for (let i = 0; i < dots.length; i += 3) {
+      const ex = dots[i], ey = dots[i + 1], ez = dots[i + 2];
+      const X = ex * m.xx + ey * m.xy + ez * m.xz;
+      const Y = ex * m.yx + ey * m.yy + ez * m.yz;
+      const Z = ex * m.zx + ey * m.zy + ez * m.zz;
+      if (Z <= 0.015) continue;
+      const lam = Math.max(0, X * L.x + Y * L.y + Z * L.z);
+      const lum = 0.42 + 0.58 * lam;
+      const depth = 0.4 + 0.6 * Math.pow(Z, 0.65);
+      const a = Math.min(1, lum * depth * 0.94);
+      const b = Math.min(7, Math.floor(a * 7.99));
+      buckets[b].push(cx + R * X, cy - R * Y);
+    }
+    for (let b = 0; b < 8; b++) {
+      const arr = buckets[b];
+      if (!arr.length) continue;
+      const a = 0.08 + (b / 7) * 0.62;
+      ctx.fillStyle = `rgba(200,200,194,${a.toFixed(3)})`;
+      ctx.beginPath();
+      const size = dotSize * (0.72 + (b / 7) * 0.5);
+      for (let i = 0; i < arr.length; i += 2) {
+        ctx.moveTo(arr[i] + size, arr[i + 1]);
+        ctx.arc(arr[i], arr[i + 1], size, 0, 6.2832);
+      }
+      ctx.fill();
+    }
+
+    // ---- faint country outlines ----
+    ctx.strokeStyle = 'rgba(188,190,188,0.10)';
+    ctx.lineWidth = 1;
+    for (const ring of outlines) {
+      ctx.beginPath();
+      let pen = false;
+      for (let i = 0; i < ring.length; i += 3) {
+        const X = ring[i] * m.xx + ring[i + 1] * m.xy + ring[i + 2] * m.xz;
+        const Y = ring[i] * m.yx + ring[i + 1] * m.yy + ring[i + 2] * m.yz;
+        const Z = ring[i] * m.zx + ring[i + 1] * m.zy + ring[i + 2] * m.zz;
+        if (Z <= 0.02) { pen = false; continue; }
+        const sx = cx + R * X, sy = cy - R * Y;
+        if (pen) ctx.lineTo(sx, sy); else { ctx.moveTo(sx, sy); pen = true; }
+      }
+      ctx.stroke();
+    }
+
+    // ---- gold routes ----
+    const seg = 128;
+    for (const [aName, bName, start, drawFor] of ROUTES) {
+      const f = clamp01((t - start) / drawFor);
+      if (f <= 0) continue;
+      const a = vec(cities[aName].lat, cities[aName].lon);
+      const b = vec(cities[bName].lat, cities[bName].lon);
+      const dTheta = Math.acos(Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]));
+      // bulge scales with the angular distance so short hops stay delicate
+      const lift = Math.min(0.38, 0.07 + dTheta * 0.40);
+      const pts = [];
+      for (let sIdx = 0; sIdx <= seg; sIdx++) {
+        const u = sIdx / seg;
+        let x, y, z;
+        if (dTheta < 1e-4) { x = a[0]; y = a[1]; z = a[2]; }
+        else {
+          const sa = Math.sin((1 - u) * dTheta) / Math.sin(dTheta);
+          const sb = Math.sin(u * dTheta) / Math.sin(dTheta);
+          x = a[0] * sa + b[0] * sb;
+          y = a[1] * sa + b[1] * sb;
+          z = a[2] * sa + b[2] * sb;
+        }
+        const k = 1 + lift * Math.sin(Math.PI * u);
+        const pr = proj(x, y, z, k);
+        pr.behind = pr.z <= 0 && Math.hypot(pr.sx - cx, pr.sy - cy) < R;
+        pts.push(pr);
+      }
+      const last = Math.max(2, Math.floor(f * seg));
+      const drawn = pts.slice(0, last + 1);
+
+      const stroke = (width, alpha, bright, ghost) => {
+        ctx.lineWidth = width;
+        const col = bright ? GOLD_BRIGHT : GOLD;
+        ctx.strokeStyle = `rgba(${col},${alpha})`;
+        ctx.beginPath();
+        let pen = false;
+        for (const q of drawn) {
+          if (q.behind !== ghost) { pen = false; continue; }
+          if (pen) ctx.lineTo(q.sx, q.sy); else { ctx.moveTo(q.sx, q.sy); pen = true; }
+        }
+        ctx.stroke();
+      };
+      // ghosted continuation behind the sphere, then the lit foreground arc
+      stroke(1, 0.18, false, true);
+      stroke(10, 0.06, false, false);
+      stroke(4.6, 0.14, false, false);
+      stroke(1.35, 1, true, false);
+
+      // travelling highlight at the drawing head
+      const head = drawn[drawn.length - 1];
+      if (head && !head.behind) {
+        const g = ctx.createRadialGradient(head.sx, head.sy, 0, head.sx, head.sy, 9);
+        g.addColorStop(0, `rgba(${GOLD_BRIGHT},0.95)`);
+        g.addColorStop(0.35, `rgba(${GOLD},0.35)`);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(head.sx, head.sy, 9, 0, 6.2832);
+        ctx.fill();
+      }
+
+      // illuminated endpoints
+      const endpoints = [pts[0], pts[pts.length - 1]];
+      for (const end of endpoints) {
+        if (!end || end.behind) continue;
+        const g = ctx.createRadialGradient(end.sx, end.sy, 0, end.sx, end.sy, 7);
+        g.addColorStop(0, `rgba(${GOLD_BRIGHT},0.9)`);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(end.sx, end.sy, 7, 0, 6.2832);
+        ctx.fill();
+        ctx.fillStyle = `rgba(${GOLD_BRIGHT},0.95)`;
+        ctx.beginPath();
+        ctx.arc(end.sx, end.sy, 1.9, 0, 6.2832);
+        ctx.fill();
+      }
+    }
+
+    // ---- location labels ----
+    ctx.font = '400 15px Jost, "Helvetica Neue", Arial, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    for (const lb of labels) {
+      const p = proj(...vec(lb.lat, lb.lon), 1.002);
+      if (p.z <= 0.20) continue;
+      if (p.sx < 40 || p.sx > W - 40 || p.sy < 40 || p.sy > H - 40) continue;
+      const x = p.sx + lb.dx, y = p.sy + lb.dy;
+      ctx.fillStyle = `rgba(${GOLD_BRIGHT},0.85)`;
+      ctx.beginPath();
+      ctx.arc(p.sx, p.sy, 2.1, 0, 6.2832);
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+      ctx.strokeText(lb.name, x, y);
+      ctx.fillStyle = 'rgba(243,242,238,0.95)';
+      ctx.fillText(lb.name, x, y);
+    }
+
+    // ---- fixed headline ----
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.font = '400 33px "Cormorant Garamond", Georgia, serif';
+    ctx.fillStyle = `rgba(${INK},0.96)`;
+    ctx.fillText('Manufacturer & Exporter of', W / 2, 92);
+    ctx.fillStyle = '#c9a261';
+    ctx.fillText('Finest Gold Jewellery in The World.', W / 2, 132);
+
+    // ---- cinematic vignette ----
+    const vig = ctx.createRadialGradient(W / 2, H * 0.56, H * 0.32, W / 2, H * 0.56, H * 0.92);
+    vig.addColorStop(0, 'rgba(0,0,0,0)');
+    vig.addColorStop(1, 'rgba(0,0,0,0.62)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  window.renderAt = (t) => drawFrame(Math.max(0, Math.min(DURATION, t)));
+  window.__duration = DURATION;
+  window.__ready = false;
+
+  (async () => {
+    await init();
+    buildSplines();
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+    drawFrame(0);
+    window.__ready = true;
+  })();
+})();
+</script>
+</body>
+</html>

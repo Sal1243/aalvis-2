@@ -1,0 +1,14 @@
+# Local build artefacts and non-runtime demo sources
+.next/
+node_modules/
+.npm/
+assets/
+index.html
+screenshot-*.png
+section-*.png
+a11y-report.json
+tests/out/
+studio/node_modules/
+studio/dist/
+drafts/
+*.log

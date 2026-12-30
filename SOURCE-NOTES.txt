@@ -1,0 +1,52 @@
+AALVIS — Sculpted Elegance · source archive
+===========================================
+
+Site: Next.js 15 (App Router) + React 19 + TypeScript + next-intl.
+No secrets, build output or dependencies are bundled.
+
+Quick start
+-----------
+1. Install Node 20+ (this project was built on Node 20).
+2. npm ci                (or: npm install)
+3. cp .env.example .env.local   and fill in only what you need.
+   Nothing is required to run the site: without Resend keys the enquiry
+   form runs in its clearly-labelled demo mode, and without WhatsApp
+   digits the button opens the recipient picker.
+4. npm run dev           → http://localhost:3000/en
+   npm run build && npm run start   for a production build.
+   npm run typecheck               for a TypeScript pass.
+5. npm run build-studio  /  cd studio && npm install  for the Sanity Studio.
+
+What is inside
+--------------
+app/                  routes, layout, metadata, API route for enquiries
+components/           sections incl. presence-globe (the 3D globe engine)
+lib/                  data: globalPresence (markets), presenceRoutes, landDots, copy
+i18n/ messages/       next-intl configuration and en/de copy
+public/               images (webp), fonts, geo/countries.geo.json, render/
+assets/               original JPG sources for the images in public/
+studio/               Sanity Studio project (schemas, config)
+scripts/              content/translation helper scripts
+render/               capture.mjs, the video still/frame capture helper
+tests/                permanent Playwright suites: a11y, e2e, home-content,
+                      interactions, network, presence-globe, live-shot
+README.md             build, content model, globe implementation, test status
+AALVIS_IMPLEMENTATION.md   detailed implementation notes
+DEPLOY.md             deployment checklist
+
+Deliberately not bundled
+------------------------
+node_modules/, .next/, .vercel/      reinstall and rebuild locally
+tests/out/                            screenshots + demo video from the last run
+video/                                exported 1080p promo renders (media, not source)
+index.html, screenshot-*.png, section-*.png, a11y-report.json   legacy artifacts
+.env / .env.local                     never archived; use .env.example
+
+Notes
+-----
+- All market data is sample/illustrative except the supplied wording; see the
+  "Sample locations" notice in the UI and README.
+- The globe is a bespoke Three.js scene (components/presence-globe/engine.ts):
+  continuous rotation, scroll-driven camera zoom, DOM country labels, and one
+  aircraft flying the India-hub routes at a time. SVG fallback without WebGL,
+  frozen and grounded under prefers-reduced-motion.
